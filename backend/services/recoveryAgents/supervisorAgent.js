@@ -18,31 +18,52 @@ class SupervisorAgent {
     this.orchestrator = orchestrator;
     this.name = 'supervisor';
 
-    // Cross-agent influence mappings
-    this.agentInfluences = {
-      sleep: {
-        affects: ['energy', 'mood', 'worry'],
-        affectedBy: ['worry', 'activity']
+    // Cross-cluster influence mappings (based on SNAM cluster structure)
+    // Clusters: Emotional/Mental (C1,C2), Cognitive/Behaviour (C3-C6), Physical (C7-C10), Activity (C11)
+    this.clusterInfluences = {
+      emotional: {
+        name: 'Emotional/Mental',
+        criteria: [1, 2],  // C1: Mood, C2: Interest
+        affects: ['activity', 'cognitive', 'physical'],
+        affectedBy: ['physical', 'activity']
       },
-      energy: {
-        affects: ['activity', 'mood'],
-        affectedBy: ['sleep', 'nutrition']
+      cognitive: {
+        name: 'Knowing/Understanding and Behaviour',
+        criteria: [3, 4, 5, 6],  // C3: Self-worth, C4: Concentration, C5: Worry, C6: Scary Thoughts
+        affects: ['emotional', 'physical', 'activity'],
+        affectedBy: ['emotional', 'physical']
       },
-      mood: {
-        affects: ['activity', 'worry', 'nutrition'],
-        affectedBy: ['sleep', 'activity', 'energy']
-      },
-      worry: {
-        affects: ['sleep', 'mood', 'energy'],
-        affectedBy: ['mood', 'activity']
+      physical: {
+        name: 'Physical',
+        criteria: [7, 8, 9, 10],  // C7: Sleep, C8: Appetite, C9: Psychomotor, C10: Energy
+        affects: ['emotional', 'cognitive', 'activity'],
+        affectedBy: ['emotional', 'cognitive', 'activity']
       },
       activity: {
-        affects: ['mood', 'energy', 'sleep'],
-        affectedBy: ['energy', 'mood']
+        name: 'Activity',
+        criteria: [11],  // C11: Functioning
+        affects: ['emotional', 'physical'],
+        affectedBy: ['emotional', 'cognitive', 'physical']
+      }
+    };
+
+    // Legacy mapping for backward compatibility
+    this.agentInfluences = {
+      emotional: {
+        affects: ['activity', 'cognitive', 'physical'],
+        affectedBy: ['physical', 'activity']
       },
-      nutrition: {
-        affects: ['energy', 'mood'],
-        affectedBy: ['mood', 'activity']
+      cognitive: {
+        affects: ['emotional', 'physical', 'activity'],
+        affectedBy: ['emotional', 'physical']
+      },
+      physical: {
+        affects: ['emotional', 'cognitive', 'activity'],
+        affectedBy: ['emotional', 'cognitive', 'activity']
+      },
+      activity: {
+        affects: ['emotional', 'physical'],
+        affectedBy: ['emotional', 'cognitive', 'physical']
       }
     };
 
@@ -183,13 +204,11 @@ AVAILABLE ACTIONS (function calls):
 4. scheduleReflection - Plan reflection sessions
 5. adjustInterventionLevel - Modify intervention intensity
 
-CROSS-AGENT INFLUENCE MAP:
-- Sleep problems → affects energy, mood, worry
-- Low energy → affects activity, mood
-- Mood issues → affects activity, worry, nutrition
-- Worry/anxiety → affects sleep, mood, energy
-- Low activity → affects mood, energy, sleep
-- Poor nutrition → affects energy, mood
+CROSS-CLUSTER INFLUENCE MAP (SNAM Cluster Structure):
+- Emotional/Mental (C1: Mood, C2: Interest) → affects Activity, Cognitive, Physical
+- Cognitive/Behaviour (C3: Self-worth, C4: Concentration, C5: Worry, C6: Scary Thoughts) → affects Emotional, Physical, Activity
+- Physical (C7: Sleep, C8: Appetite, C9: Psychomotor, C10: Energy) → affects Emotional, Cognitive, Activity
+- Activity (C11: Functioning) → affects Emotional, Physical
 
 Based on the analysis, determine what supervisory actions are needed. Consider:
 1. Are any agents showing consistent negative trends? → Adjust priority or intervention level
@@ -355,57 +374,88 @@ Be conservative - only recommend actions when clearly needed. Empty array if no 
   }
 
   /**
-   * Generate coordinated cross-agent intervention
+   * Generate coordinated cross-cluster intervention
+   * Updated for SNAM cluster-based agent system
    */
   async generateCrossIntervention(primaryAgent, supportingAgents, type, recoveryData) {
     const interventionTemplates = {
-      'sleep-worry': {
-        title: 'Sleep-Anxiety Connection Protocol',
-        description: 'Address worry patterns that interfere with sleep',
+      // Physical-Cognitive (Sleep-Worry connection)
+      'physical-cognitive': {
+        title: 'Physical-Cognitive Integration Protocol',
+        description: 'Address cognitive patterns (worry, concentration) that affect physical symptoms (sleep, energy)',
         steps: [
-          { agent: 'worry', action: 'Schedule worry time 3 hours before bed' },
-          { agent: 'worry', action: 'Practice brain dump journaling' },
-          { agent: 'sleep', action: 'Implement wind-down routine' },
-          { agent: 'sleep', action: 'Use progressive muscle relaxation' }
+          { agent: 'cognitive', action: 'Schedule worry time 3 hours before bed' },
+          { agent: 'cognitive', action: 'Practice grounding exercises (5-4-3-2-1)' },
+          { agent: 'physical', action: 'Implement wind-down routine for sleep' },
+          { agent: 'physical', action: 'Use progressive muscle relaxation' }
         ],
         duration: '1 week',
-        successCriteria: 'Sleep quality rating improves by 1 point'
+        successCriteria: 'Sleep quality and concentration both improve'
       },
-      'energy-activity': {
-        title: 'Energy-Paced Activity Building',
-        description: 'Gradually increase activity while respecting energy levels',
+      // Physical-Activity (Energy-Functioning connection)
+      'physical-activity': {
+        title: 'Energy-Paced Functioning Building',
+        description: 'Gradually increase daily functioning while respecting physical limitations',
         steps: [
-          { agent: 'energy', action: 'Track energy patterns for 3 days' },
-          { agent: 'activity', action: 'Match activities to peak energy times' },
-          { agent: 'energy', action: 'Implement strategic rest periods' },
-          { agent: 'activity', action: 'Use micro-activities during low energy' }
+          { agent: 'physical', action: 'Track energy patterns for 3 days' },
+          { agent: 'activity', action: 'Match tasks to peak energy times' },
+          { agent: 'physical', action: 'Implement strategic rest periods' },
+          { agent: 'activity', action: 'Use micro-tasks during low energy' }
         ],
         duration: '1 week',
-        successCriteria: 'Complete 5+ activities without energy crash'
+        successCriteria: 'Complete 5+ daily tasks without energy crash'
       },
-      'mood-activity': {
-        title: 'Behavioral Activation for Mood',
-        description: 'Use structured activity to lift mood',
+      // Emotional-Activity (Mood-Functioning connection)
+      'emotional-activity': {
+        title: 'Behavioral Activation for Emotional Wellness',
+        description: 'Use structured activity to improve mood and re-engage with interests',
         steps: [
-          { agent: 'mood', action: 'Identify mood-activity connections' },
+          { agent: 'emotional', action: 'Identify mood-activity connections' },
           { agent: 'activity', action: 'Schedule one pleasant activity daily' },
-          { agent: 'mood', action: 'Track mood before/after activities' },
-          { agent: 'activity', action: 'Gradually increase activity complexity' }
+          { agent: 'emotional', action: 'Track mood before/after activities' },
+          { agent: 'activity', action: 'Gradually increase task complexity' }
         ],
         duration: '2 weeks',
-        successCriteria: 'Mood rating averages 3+ after activities'
+        successCriteria: 'Mood and interest ratings improve after activities'
       },
-      'nutrition-energy': {
-        title: 'Fuel for Energy Protocol',
-        description: 'Optimize nutrition to support energy levels',
+      // Emotional-Cognitive (Mood-Self-worth connection)
+      'emotional-cognitive': {
+        title: 'Emotional-Cognitive Reframing Protocol',
+        description: 'Address negative thought patterns affecting mood and self-worth',
         steps: [
-          { agent: 'nutrition', action: 'Establish regular meal times' },
-          { agent: 'energy', action: 'Track energy around meals' },
-          { agent: 'nutrition', action: 'Add energy-supporting foods' },
-          { agent: 'energy', action: 'Identify energy crashes from food' }
+          { agent: 'cognitive', action: 'Identify automatic negative thoughts' },
+          { agent: 'emotional', action: 'Practice self-compassion moments' },
+          { agent: 'cognitive', action: 'Use cognitive restructuring techniques' },
+          { agent: 'emotional', action: 'Gratitude reflection daily' }
+        ],
+        duration: '2 weeks',
+        successCriteria: 'Reduced self-critical thoughts, improved mood'
+      },
+      // Physical-Emotional (Energy/Sleep affecting Mood)
+      'physical-emotional': {
+        title: 'Physical Foundation for Emotional Wellness',
+        description: 'Optimize physical health to support emotional stability',
+        steps: [
+          { agent: 'physical', action: 'Establish consistent sleep schedule' },
+          { agent: 'physical', action: 'Regular meal times and nutrition' },
+          { agent: 'emotional', action: 'Track mood patterns with sleep/eating' },
+          { agent: 'emotional', action: 'Identify physical triggers for low mood' }
         ],
         duration: '1 week',
-        successCriteria: 'Fewer afternoon energy crashes'
+        successCriteria: 'Mood stability improves with better physical routine'
+      },
+      // Cognitive-Activity (Concentration-Functioning connection)
+      'cognitive-activity': {
+        title: 'Cognitive Support for Daily Functioning',
+        description: 'Address concentration and decision-making to improve task completion',
+        steps: [
+          { agent: 'cognitive', action: 'Use Pomodoro technique for focus' },
+          { agent: 'activity', action: 'Break tasks into tiny steps' },
+          { agent: 'cognitive', action: 'Reduce cognitive load with checklists' },
+          { agent: 'activity', action: 'Celebrate small task completions' }
+        ],
+        duration: '1 week',
+        successCriteria: 'Improved task completion rate'
       }
     };
 
@@ -576,15 +626,19 @@ Respond in JSON format.`;
       ]
     };
 
-    // Add focus-area specific questions
+    // Add focus-area specific questions (cluster-based)
     const focusQuestions = focusAreas.map(area => {
       const areaQuestions = {
-        sleep: 'How has your sleep quality changed?',
-        mood: 'What patterns have you noticed in your mood?',
-        activity: 'Which activities have brought you the most satisfaction?',
-        worry: 'How have your anxiety levels changed?',
-        energy: 'When do you feel most energized during the day?',
-        nutrition: 'How has your relationship with food evolved?'
+        // Cluster-based questions
+        emotional: 'How has your overall mood and interest in activities changed?',
+        cognitive: 'Have you noticed changes in your thought patterns, worry levels, or ability to focus?',
+        physical: 'How have your sleep, appetite, and energy levels been?',
+        activity: 'How has your ability to complete daily tasks changed?',
+        // Alternative names
+        EmotionalMentalAgent: 'How has your overall mood and interest in activities changed?',
+        CognitiveBehaviourAgent: 'Have you noticed changes in your thought patterns, worry levels, or ability to focus?',
+        PhysicalAgent: 'How have your sleep, appetite, and energy levels been?',
+        ActivityFunctioningAgent: 'How has your ability to complete daily tasks changed?'
       };
       return areaQuestions[area] || null;
     }).filter(Boolean);
@@ -681,49 +735,71 @@ Respond in JSON format.`;
   }
 
   /**
-   * Analyze cross-agent patterns
+   * Analyze cross-cluster patterns
+   * Updated for SNAM cluster-based agent system
    */
   analyzeCrossAgentPatterns(agentMetrics) {
     const insights = [];
 
-    // Check for sleep-worry connection
-    if (agentMetrics.sleep?.averageScore < 3 && agentMetrics.worry?.averageScore < 3) {
+    // Check for Physical-Cognitive connection (Sleep/Energy + Worry/Concentration)
+    if ((agentMetrics.physical?.averageScore < 3 || agentMetrics.PhysicalAgent?.averageScore < 3) &&
+        (agentMetrics.cognitive?.averageScore < 3 || agentMetrics.CognitiveBehaviourAgent?.averageScore < 3)) {
       insights.push({
-        pattern: 'sleep-worry-cycle',
-        description: 'Both sleep and worry showing struggles - may be reinforcing each other',
-        recommendation: 'Consider cross-intervention targeting worry before bed',
-        severity: 'moderate'
+        pattern: 'physical-cognitive-cycle',
+        description: 'Physical symptoms (sleep, energy) and cognitive issues (worry, concentration) may be reinforcing each other',
+        recommendation: 'Consider cross-intervention addressing worry patterns affecting sleep',
+        severity: 'moderate',
+        clusters: ['Physical', 'Cognitive']
       });
     }
 
-    // Check for energy-activity connection
-    if (agentMetrics.energy?.averageScore < 3 && agentMetrics.activity?.averageScore < 3) {
+    // Check for Physical-Activity connection (Energy + Functioning)
+    if ((agentMetrics.physical?.averageScore < 3 || agentMetrics.PhysicalAgent?.averageScore < 3) &&
+        (agentMetrics.activity?.averageScore < 3 || agentMetrics.ActivityFunctioningAgent?.averageScore < 3)) {
       insights.push({
-        pattern: 'energy-activity-cycle',
-        description: 'Low energy and low activity may be creating a negative cycle',
-        recommendation: 'Focus on micro-activities that don\'t require high energy',
-        severity: 'moderate'
+        pattern: 'physical-activity-cycle',
+        description: 'Low energy and physical symptoms affecting daily functioning',
+        recommendation: 'Focus on micro-tasks that don\'t require high energy, pace activities',
+        severity: 'moderate',
+        clusters: ['Physical', 'Activity']
       });
     }
 
-    // Check for mood-activity connection
-    if (agentMetrics.mood?.sentimentTrend === 'declining' &&
-        agentMetrics.activity?.averageScore < 3) {
+    // Check for Emotional-Activity connection (Mood/Interest + Functioning)
+    if ((agentMetrics.emotional?.sentimentTrend === 'declining' ||
+         agentMetrics.EmotionalMentalAgent?.sentimentTrend === 'declining') &&
+        (agentMetrics.activity?.averageScore < 3 || agentMetrics.ActivityFunctioningAgent?.averageScore < 3)) {
       insights.push({
-        pattern: 'mood-activity-connection',
-        description: 'Declining mood with low activity - behavioral activation opportunity',
-        recommendation: 'Increase pleasant activity scheduling',
-        severity: 'moderate'
+        pattern: 'emotional-activity-connection',
+        description: 'Declining mood and interest affecting daily functioning - behavioral activation opportunity',
+        recommendation: 'Increase pleasant activity scheduling, celebrate small accomplishments',
+        severity: 'moderate',
+        clusters: ['Emotional/Mental', 'Activity']
       });
     }
 
-    // Check for nutrition-energy connection
-    if (agentMetrics.nutrition?.averageScore < 3 && agentMetrics.energy?.averageScore < 3) {
+    // Check for Emotional-Cognitive connection (Mood + Self-worth/Worry)
+    if ((agentMetrics.emotional?.averageScore < 3 || agentMetrics.EmotionalMentalAgent?.averageScore < 3) &&
+        (agentMetrics.cognitive?.averageScore < 3 || agentMetrics.CognitiveBehaviourAgent?.averageScore < 3)) {
       insights.push({
-        pattern: 'nutrition-energy-link',
-        description: 'Poor nutrition may be contributing to low energy',
-        recommendation: 'Focus on regular meals and energy-supporting foods',
-        severity: 'low'
+        pattern: 'emotional-cognitive-link',
+        description: 'Low mood and negative thought patterns may be reinforcing each other',
+        recommendation: 'Focus on cognitive restructuring and self-compassion practices',
+        severity: 'moderate',
+        clusters: ['Emotional/Mental', 'Cognitive']
+      });
+    }
+
+    // Check for Physical-Emotional connection (Sleep/Energy affecting Mood)
+    if ((agentMetrics.physical?.averageScore < 3 || agentMetrics.PhysicalAgent?.averageScore < 3) &&
+        (agentMetrics.emotional?.sentimentTrend === 'declining' ||
+         agentMetrics.EmotionalMentalAgent?.sentimentTrend === 'declining')) {
+      insights.push({
+        pattern: 'physical-emotional-link',
+        description: 'Poor sleep, appetite, or energy may be contributing to low mood',
+        recommendation: 'Prioritize physical basics (sleep, nutrition) to support emotional wellness',
+        severity: 'moderate',
+        clusters: ['Physical', 'Emotional/Mental']
       });
     }
 
@@ -866,18 +942,24 @@ Respond in JSON format.`;
 
   /**
    * Helper: Get progress trend for agent's criteria
+   * Updated for cluster-based agent system
    */
   getProgressTrend(criteriaProgress, agentName) {
-    const agentCriteria = {
-      sleep: [7],
-      activity: [2, 4, 9, 11],
-      mood: [1, 3],
-      worry: [5],
-      nutrition: [8],
-      energy: [10]
+    // Cluster-based criteria mapping (SNAM structure)
+    const clusterCriteria = {
+      // New cluster-based agents
+      emotional: [1, 2],           // C1: Mood, C2: Interest/Enjoyment
+      cognitive: [3, 4, 5, 6],     // C3: Self-worth, C4: Concentration, C5: Worry, C6: Scary Thoughts
+      physical: [7, 8, 9, 10],     // C7: Sleep, C8: Appetite, C9: Psychomotor, C10: Energy
+      activity: [11],              // C11: Functioning
+      // Alternative names for flexibility
+      EmotionalMentalAgent: [1, 2],
+      CognitiveBehaviourAgent: [3, 4, 5, 6],
+      PhysicalAgent: [7, 8, 9, 10],
+      ActivityFunctioningAgent: [11]
     };
 
-    const criteria = agentCriteria[agentName] || [];
+    const criteria = clusterCriteria[agentName] || [];
     const relevantProgress = criteriaProgress.filter(p =>
       criteria.includes(p.criterion)
     );

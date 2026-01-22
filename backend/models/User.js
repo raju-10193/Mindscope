@@ -72,6 +72,64 @@ const userSchema = new mongoose.Schema({
   totalAssessments: {
     type: Number,
     default: 0
+  },
+  // Notification preferences for push notifications
+  notificationPreferences: {
+    enabled: {
+      type: Boolean,
+      default: false
+    },
+    checkInTime: {
+      type: String,
+      default: '09:00',
+      match: [/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/, 'Please enter a valid time (HH:MM)']
+    },
+    mealReminders: {
+      type: Boolean,
+      default: true
+    },
+    mealTimes: {
+      breakfast: { type: String, default: '08:00' },
+      lunch: { type: String, default: '12:00' },
+      dinner: { type: String, default: '18:00' }
+    },
+    sleepReminders: {
+      type: Boolean,
+      default: true
+    },
+    bedtime: {
+      type: String,
+      default: '22:00'
+    },
+    encouragements: {
+      type: Boolean,
+      default: true
+    },
+    hydrationReminders: {
+      type: Boolean,
+      default: false
+    },
+    // Web Push subscription object
+    webPushSubscription: {
+      endpoint: String,
+      expirationTime: Number,
+      keys: {
+        p256dh: String,
+        auth: String
+      }
+    },
+    // FCM tokens for mobile push (array for multiple devices)
+    fcmTokens: [{
+      type: String
+    }]
+  },
+  // Google Calendar OAuth tokens
+  calendarTokens: {
+    access_token: String,
+    refresh_token: String,
+    expiry_date: Number,
+    token_type: String,
+    scope: String
   }
 }, {
   timestamps: true,

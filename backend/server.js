@@ -11,6 +11,9 @@ const userRoutes = require('./routes/user');
 const assessmentRoutes = require('./routes/assessment');
 const chatRoutes = require('./routes/chat');
 const recoveryRoutes = require('./routes/recovery');
+const notificationRoutes = require('./routes/notifications');
+const foodRoutes = require('./routes/food');
+const calendarRoutes = require('./routes/calendar');
 
 const app = express();
 
@@ -48,6 +51,9 @@ app.use('/api/user', userRoutes);
 app.use('/api/assessment', assessmentRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/recovery', recoveryRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/food', foodRoutes);
+app.use('/api/calendar', calendarRoutes);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {

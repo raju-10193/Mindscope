@@ -203,6 +203,146 @@ export const recoveryAPI = {
   }
 }
 
+// Food API
+export const foodAPI = {
+  // Recipe endpoints (LLM-powered)
+  searchByIngredients: (ingredients: string[], energyLevel = 'medium', mealType = 'any', number = 3) =>
+    api.post('/food/recipes/search-by-ingredients', { ingredients, energyLevel, mealType, number }),
+
+  getQuickMealIdeas: (energyLevel = 'low', preferences: string[] = []) =>
+    api.post('/food/recipes/quick-ideas', { energyLevel, preferences }),
+
+  getMoodBoostingFoods: (moodTarget: string, currentMood?: string) =>
+    api.post('/food/recipes/mood-boost', { moodTarget, currentMood }),
+
+  getEnhancedRecipe: (recipeName: string, ingredients: string[] = [], steps: string[] = [], energyLevel = 'medium') =>
+    api.post('/food/recipes/0/enhance', { recipeName, ingredients, steps, energyLevel }),
+
+  // Restaurant endpoints
+  findNearbyRestaurants: (latitude: number, longitude: number, radius = 3000, preferences: string[] = []) =>
+    api.post('/food/restaurants/nearby', { latitude, longitude, radius, preferences }),
+
+  findRestaurantsByMood: (latitude: number, longitude: number, moodNeed: string, energyLevel = 'medium') =>
+    api.post('/food/restaurants/by-mood', { latitude, longitude, moodNeed, energyLevel }),
+
+  getRestaurantDetails: (placeId: string) =>
+    api.get(`/food/restaurants/${placeId}`),
+
+  // Encouragement
+  getEncouragement: (taskCompleted?: string, energyLevel?: string, cookingStage?: string) =>
+    api.post('/food/encouragement', { taskCompleted, energyLevel, cookingStage }),
+}
+
+// Notification API
+export const notificationAPI = {
+  getVapidKey: () =>
+    api.get('/notifications/vapid-key'),
+
+  subscribe: (subscription: object) =>
+    api.post('/notifications/subscribe', { subscription }),
+
+  unsubscribe: () =>
+    api.post('/notifications/unsubscribe'),
+
+  getPreferences: () =>
+    api.get('/notifications/preferences'),
+
+  updatePreferences: (prefs: {
+    enabled?: boolean;
+    checkInTime?: string;
+    mealReminders?: boolean;
+    mealTimes?: { breakfast: string; lunch: string; dinner: string };
+    sleepReminders?: boolean;
+    bedtime?: string;
+    encouragements?: boolean;
+    hydrationReminders?: boolean;
+  }) => api.put('/notifications/preferences', prefs),
+
+  getScheduled: () =>
+    api.get('/notifications/scheduled'),
+
+  sendTest: () =>
+    api.post('/notifications/test'),
+
+  schedule: (type: string, when: string, data?: object) =>
+    api.post('/notifications/schedule', { type, when, data }),
+
+  cancelSchedule: (jobId: string) =>
+    api.delete(`/notifications/schedule/${jobId}`),
+
+  getTypes: () =>
+    api.get('/notifications/types'),
+}
+
+// Calendar API
+export const calendarAPI = {
+  // Connection status
+  getStatus: () =>
+    api.get('/calendar/status'),
+
+  getAuthUrl: () =>
+    api.get('/calendar/auth-url'),
+
+  disconnect: () =>
+    api.post('/calendar/disconnect'),
+
+  // Events
+  getEvents: (days = 7, max = 20) =>
+    api.get(`/calendar/events?days=${days}&max=${max}`),
+
+  getTodayEvents: () =>
+    api.get('/calendar/events/today'),
+
+  createEvent: (data: {
+    summary: string;
+    description?: string;
+    startTime: string;
+    duration?: number;
+    colorId?: string;
+    reminders?: boolean;
+  }) => api.post('/calendar/events', data),
+
+  createFromTemplate: (template: string, startTime: string, customizations?: object) =>
+    api.post('/calendar/events/template', { template, startTime, customizations }),
+
+  createRecurringEvent: (data: {
+    summary: string;
+    description?: string;
+    startTime: string;
+    duration?: number;
+    frequency?: string;
+    count?: number;
+    colorId?: string;
+  }) => api.post('/calendar/events/recurring', data),
+
+  updateEvent: (eventId: string, updates: object) =>
+    api.patch(`/calendar/events/${eventId}`, updates),
+
+  deleteEvent: (eventId: string) =>
+    api.delete(`/calendar/events/${eventId}`),
+
+  // Routines
+  scheduleRoutine: (routineType: string, time: string, durationDays = 30) =>
+    api.post('/calendar/routine', { routineType, time, durationDays }),
+
+  // Quick schedule helpers
+  scheduleCheckIn: (time: string) =>
+    api.post('/calendar/quick/checkin', { time }),
+
+  scheduleWorryTime: (time: string) =>
+    api.post('/calendar/quick/worry-time', { time }),
+
+  scheduleSelfCare: (time: string, description?: string) =>
+    api.post('/calendar/quick/self-care', { time, description }),
+
+  scheduleMeal: (time: string, mealType?: string) =>
+    api.post('/calendar/quick/meal', { time, mealType }),
+
+  // Templates
+  getTemplates: () =>
+    api.get('/calendar/templates'),
+}
+
 // Utility functions
 export const handleApiError = (error: any): string => {
   if (error.response?.data?.message) {
