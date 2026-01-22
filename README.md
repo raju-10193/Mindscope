@@ -237,18 +237,43 @@ When voice input is detected:
 
 ## 🤖 Recovery Agent System
 
-Six specialized agents provide targeted interventions:
+Four cluster-based agents provide targeted interventions based on the SNAM structure:
 
-| Agent | Focus | Interventions |
-|-------|-------|---------------|
-| SleepAgent | C7 | Sleep diary, PMR exercises, sleep hygiene |
-| MoodAgent | C1 | Mood tracking, gratitude practices, CBT techniques |
-| ActivityAgent | C11 | Micro-tasks, activity scheduling, behavioral activation |
-| WorryAgent | C5 | Worry time, grounding techniques, cognitive restructuring |
-| EnergyAgent | C10 | Energy mapping, pacing strategies, fatigue management |
-| NutritionAgent | C8 | Meal planning, hydration reminders, nutritional guidance |
+| Cluster | Agent | Criteria | Focus |
+|---------|-------|----------|-------|
+| **Emotional/Mental** | EmotionalMentalAgent | C1, C2 | Mood regulation, interest/enjoyment, gratitude practices, behavioral activation |
+| **Knowing/Understanding & Behaviour** | CognitiveBehaviourAgent | C3, C4, C5, C6 | Self-worth, concentration, worry management, safety monitoring (CRITICAL for C6) |
+| **Physical** | PhysicalAgent | C7, C8, C9, C10 | Sleep hygiene, appetite/nutrition, psychomotor activity, energy management |
+| **Activity** | ActivityFunctioningAgent | C11 | Daily functioning, task completion, behavioral activation, routine building |
 
-**SupervisorAgent** coordinates all agents and manages inter-agent communication.
+### Cluster Interventions
+
+**Emotional/Mental Cluster (C1-C2)**
+- Mood awareness practices
+- Micro-joy activities
+- Gratitude reflection
+- Behavioral activation scheduling
+
+**Cognitive/Behaviour Cluster (C3-C6)**
+- Self-compassion moments
+- Cognitive restructuring
+- Grounding exercises (5-4-3-2-1)
+- Worry time scheduling
+- **Crisis safety planning** (C6)
+
+**Physical Cluster (C7-C10)**
+- Sleep wind-down routines
+- Regular meal structure
+- Gentle movement practices
+- Energy conservation strategies
+
+**Activity Cluster (C11)**
+- One thing today approach
+- Task chunking
+- Minimum viable day planning
+- Behavioral activation schedules
+
+**SupervisorAgent** coordinates all cluster agents, manages cross-cluster interventions, and handles crisis escalation.
 
 ## 🔒 Security & Privacy
 
