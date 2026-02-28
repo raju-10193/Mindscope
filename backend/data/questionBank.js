@@ -564,14 +564,29 @@ const shouldContinueAssessment = (responses) => {
     return false;
   }
 
-  const snamResponses = responses.filter(r => r.questionCategory === 'snam');
+  // Count responses that have SNAM mappings (regardless of question category)
+  // Initial, crisis, cultural, and adaptive questions also map to SNAM criteria
+  const snamMappedResponses = responses.filter(r =>
+    r.snamMapping && r.snamMapping.criteria !== undefined
+  );
 
-  // Continue if we have less than 7 SNAM responses (need at least core criteria covered)
-  if (snamResponses.length < 7) return true;
+  // Track which criteria (1-11) have been covered with adequate confidence
+  const coveredCriteria = new Set();
+  snamMappedResponses.forEach(r => {
+    if (r.snamMapping.criteria) {
+      const confidence = r.snamMapping.confidence || 0;
+      // A criterion is covered if we have a score with reasonable confidence
+      if (confidence >= 0.5 || r.snamMapping.score >= 0) {
+        coveredCriteria.add(r.snamMapping.criteria);
+      }
+    }
+  });
 
-  // Continue if we haven't asked about all main criteria
-  // We have 11 criteria, some with sub-questions
-  return snamResponses.length < 11;
+  // Continue if we haven't covered all 11 criteria
+  if (coveredCriteria.size < 11) return true;
+
+  // All 11 criteria covered - assessment can end
+  return false;
 };
 
 // Get covered SNAM criteria from responses

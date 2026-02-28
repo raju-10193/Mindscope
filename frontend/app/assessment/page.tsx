@@ -57,6 +57,12 @@ export default function AssessmentPage() {
   const SILENCE_TIMEOUT_MS = 25000
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  // SER (Speech Emotion Recognition) toggle and audio capture
+  const SER_ENABLED = process.env.NEXT_PUBLIC_ENABLE_SER === 'true'
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const audioChunksRef = useRef<Blob[]>([])
+  const [audioBlob, setAudioBlob] = useState<Blob | null>(null)
+
   useEffect(() => {
     if (!user) {
       router.push('/auth/login')
@@ -123,14 +129,41 @@ export default function AssessmentPage() {
         originalMapping: isClarificationResponse ? pendingClarification.originalMapping : undefined
       }
 
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api'}/assessment/${assessment.sessionId}/respond`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${document.cookie.split('token=')[1]?.split(';')[0] || ''}`
-        },
-        body: JSON.stringify(requestBody)
-      })
+      let response: Response
+
+      // SER: When enabled and audio was captured, send as FormData with audio file
+      if (SER_ENABLED && audioBlob) {
+        const formData = new FormData()
+        formData.append('questionId', isClarificationResponse
+          ? pendingClarification.originalQuestionId
+          : currentQuestion.id)
+        formData.append('userResponse', userResponse)
+        formData.append('language', language)
+        if (isClarificationResponse) {
+          formData.append('isClarificationResponse', 'true')
+          formData.append('originalMapping', JSON.stringify(pendingClarification.originalMapping))
+        }
+        formData.append('audio', audioBlob, 'recording.webm')
+
+        response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api'}/assessment/${assessment.sessionId}/respond`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${document.cookie.split('token=')[1]?.split(';')[0] || ''}`
+          },
+          body: formData
+        })
+        setAudioBlob(null)
+      } else {
+        // Original JSON path (unchanged when SER is disabled or no audio captured)
+        response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api'}/assessment/${assessment.sessionId}/respond`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${document.cookie.split('token=')[1]?.split(';')[0] || ''}`
+          },
+          body: JSON.stringify(requestBody)
+        })
+      }
 
       const data = await response.json()
       const { assessment: updatedAssessment, nextQuestion, crisisAlert: alert, results: assessmentResults, requiresClarification, originalMapping, clarificationReason } = data.data
@@ -225,6 +258,26 @@ export default function AssessmentPage() {
         analyser.smoothingTimeConstant = 0.85
         source.connect(analyser)
         analyserRef.current = analyser
+
+        // SER: Start MediaRecorder to capture raw audio alongside speech recognition
+        if (SER_ENABLED) {
+          audioChunksRef.current = []
+          const mediaRecorder = new MediaRecorder(stream, {
+            mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+              ? 'audio/webm;codecs=opus'
+              : 'audio/webm'
+          })
+          mediaRecorder.ondataavailable = (event) => {
+            if (event.data.size > 0) audioChunksRef.current.push(event.data)
+          }
+          mediaRecorder.onstop = () => {
+            const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' })
+            setAudioBlob(blob)
+            audioChunksRef.current = []
+          }
+          mediaRecorder.start(1000) // Collect chunks every second
+          mediaRecorderRef.current = mediaRecorder
+        }
 
         const bufferLength = analyser.fftSize
         const timeDomainArray = new Float32Array(bufferLength)
@@ -338,6 +391,12 @@ export default function AssessmentPage() {
   }
 
   const stopRecording = () => {
+    // SER: Stop MediaRecorder if active
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try { mediaRecorderRef.current.stop() } catch (_) {}
+      mediaRecorderRef.current = null
+    }
+
     if (recognitionRef.current) {
       try { recognitionRef.current.stop() } catch (_) {}
       recognitionRef.current = null
@@ -532,13 +591,18 @@ export default function AssessmentPage() {
           </div>
         )}
 
-        <div className="flex space-x-3 mt-6">
-          <button onClick={() => router.push('/dashboard')} className="flex-1 btn-primary">
-            {t('nav.dashboard')}
+        <div className="flex flex-col space-y-3 mt-6">
+          <button onClick={() => router.push('/dashboard/recovery')} className="w-full btn-primary bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700">
+            {language === 'te' ? 'రికవరీ ప్లాన్ చూడండి' : 'View Recovery Plan'}
           </button>
-          <button onClick={() => router.push('/chat')} className="flex-1 btn-secondary">
-            {t('nav.chat')}
-          </button>
+          <div className="flex space-x-3">
+            <button onClick={() => router.push('/dashboard')} className="flex-1 btn-primary">
+              {t('nav.dashboard')}
+            </button>
+            <button onClick={() => router.push('/chat')} className="flex-1 btn-secondary">
+              {t('nav.chat')}
+            </button>
+          </div>
         </div>
       </div>
     </div>

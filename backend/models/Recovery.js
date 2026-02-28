@@ -16,7 +16,8 @@ const checkInResponseSchema = new mongoose.Schema({
   agentName: {
     type: String,
     required: true,
-    enum: ['sleep', 'activity', 'mood', 'worry', 'nutrition', 'energy', 'social', 'learning']
+    enum: ['sleep', 'activity', 'mood', 'worry', 'nutrition', 'energy', 'social', 'learning',
+           'emotional', 'cognitive', 'physical']
   },
   question: String,
   response: String,
@@ -36,6 +37,30 @@ const checkInResponseSchema = new mongoose.Schema({
   },
   followUp: String,
   agentRecommendation: String,
+  // Tool interaction type discriminator
+  toolType: {
+    type: String,
+    enum: [
+      'check_in',            // Regular daily check-in (default)
+      'mood_reframe',        // CBT thought reframing
+      'mood_log',            // Mood log entry
+      'affirmation',         // Affirmation delivered
+      'worry_process',       // Worry decision tree
+      'worry_reframe',       // Worry reframing
+      'grounding',           // Grounding exercise
+      'panic_support',       // Panic attack support
+      'worry_time',          // Worry time guidance
+      'anxiety_ladder',      // Exposure hierarchy
+      'sleep_diary',         // Sleep diary entry
+      'relaxation',          // Relaxation exercise
+      'activity_suggestion', // Activity suggestion
+      'activity_challenge',  // Micro-challenge
+      'activity_plan',       // Weekly activity plan
+    ],
+    default: 'check_in'
+  },
+  // Flexible storage for tool-specific structured data
+  customData: mongoose.Schema.Types.Mixed,
   // Voice analysis from SER
   voiceAnalysis: {
     dominantEmotion: String,
@@ -428,6 +453,9 @@ recoverySchema.pre('save', function(next) {
 
 // Method to add a check-in response
 recoverySchema.methods.addCheckIn = function(checkInData) {
+  if (!checkInData.toolType) {
+    checkInData.toolType = 'check_in';
+  }
   this.checkIns.push(checkInData);
 
   // Update agent state

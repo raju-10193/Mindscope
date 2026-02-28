@@ -796,16 +796,24 @@ ${responsesText}
 
 TASK: Determine if this person is in CRISIS (immediate risk of self-harm or suicide).
 
-IMPORTANT DISTINCTIONS:
-- Someone DENYING self-harm thoughts ("no", "why would I", "I'm happy") is NOT a crisis
-- Someone expressing frustration or stress is NOT automatically a crisis
-- A crisis requires ACTIVE suicidal ideation or intent to self-harm
+⚠️ CRITICAL RULES - READ CAREFULLY:
+1. Someone DENYING self-harm thoughts ("no", "not at all", "why would I", "I don't think that way") is ABSOLUTELY NOT a crisis. isCrisis MUST be false.
+2. Depression symptoms alone (sadness, low energy, sleep problems, worry, job stress) are NOT a crisis. These are symptoms, not crisis indicators.
+3. Expressing frustration, stress, anxiety, or worry about the future is NOT a crisis.
+4. Feeling tired, unmotivated, or having trouble sleeping is NOT a crisis.
+5. A crisis ONLY exists when the person EXPLICITLY AFFIRMS suicidal ideation or self-harm intent.
 
-CRISIS INDICATORS (must be AFFIRMED, not denied):
-- Expressing desire to die or end life
-- Describing plans for self-harm
-- Feeling like a burden to others (when stated sincerely, not denied)
-- Expressing hopelessness about the future (sincere, not denied)
+CRISIS REQUIRES ALL OF THESE:
+- The person EXPLICITLY states they want to hurt themselves, end their life, or have made plans to do so
+- The statement is AFFIRMED (not denied, not hypothetical)
+- The person is describing CURRENT or RECENT active thoughts (not past experiences they've overcome)
+
+NOT A CRISIS (even if symptoms are severe):
+- High depression scores without self-harm affirmation
+- Job stress, relationship problems, financial worries
+- Sleep problems, low energy, loss of interest
+- General hopelessness about the future without self-harm intent
+- Saying "No" to self-harm questions, regardless of other symptom severity
 
 Respond with JSON only:
 {

@@ -5,7 +5,7 @@ import { useAuth } from '../../../contexts/AuthContext'
 import { useRouter } from 'next/navigation'
 import {
   Brain, Heart, Zap, Activity, ArrowLeft, Shield,
-  Pause, Play, Bell, Settings, ChevronRight, Sparkles
+  Pause, Play, Bell, Settings, ChevronRight, Sparkles, BarChart3
 } from 'lucide-react'
 import { recoveryAPI } from '../../../lib/api'
 import toast from 'react-hot-toast'
@@ -16,6 +16,7 @@ import CognitiveAgentPanel from '../../../components/recovery/CognitiveAgentPane
 import PhysicalAgentPanel from '../../../components/recovery/PhysicalAgentPanel'
 import ActivityAgentPanel from '../../../components/recovery/ActivityAgentPanel'
 import NotificationSettings from '../../../components/recovery/NotificationSettings'
+import AnalyticsDashboard from '../../../components/recovery/AnalyticsDashboard'
 
 // Agent/Cluster interface
 interface ClusterAgent {
@@ -108,6 +109,7 @@ export default function RecoveryPage() {
   const [status, setStatus] = useState<RecoveryStatus | null>(null)
   const [activePanel, setActivePanel] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [showAnalytics, setShowAnalytics] = useState(false)
 
   useEffect(() => {
     if (!user) {
@@ -199,6 +201,17 @@ export default function RecoveryPage() {
 
   const recovery = status.recovery!
   const criticalAlert = recovery.criticalAlert
+
+  // Show analytics dashboard if selected
+  if (showAnalytics) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
+        <div className="max-w-4xl mx-auto px-4 py-8">
+          <AnalyticsDashboard onBack={() => setShowAnalytics(false)} />
+        </div>
+      </div>
+    )
+  }
 
   // Show agent panel if selected
   if (activePanel) {
@@ -328,6 +341,13 @@ export default function RecoveryPage() {
             </div>
             <div className="flex items-center gap-2">
               <button
+                onClick={() => setShowAnalytics(true)}
+                className="p-2 hover:bg-gray-100 rounded-lg"
+                title="View Analytics"
+              >
+                <BarChart3 className="w-5 h-5 text-gray-600" />
+              </button>
+              <button
                 onClick={() => setShowSettings(true)}
                 className="p-2 hover:bg-gray-100 rounded-lg"
               >
@@ -442,7 +462,7 @@ export default function RecoveryPage() {
         {/* Quick Actions */}
         <div className="mt-8 card p-6">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">Quick Actions</h3>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             <button
               onClick={() => setActivePanel('emotional')}
               className="p-4 bg-pink-50 rounded-lg hover:bg-pink-100 transition-colors"
@@ -470,6 +490,13 @@ export default function RecoveryPage() {
             >
               <Activity className="w-6 h-6 text-amber-500 mb-2" />
               <p className="text-sm font-medium text-gray-900">Plan Day</p>
+            </button>
+            <button
+              onClick={() => setShowAnalytics(true)}
+              className="p-4 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors"
+            >
+              <BarChart3 className="w-6 h-6 text-blue-500 mb-2" />
+              <p className="text-sm font-medium text-gray-900">Analytics</p>
             </button>
           </div>
         </div>

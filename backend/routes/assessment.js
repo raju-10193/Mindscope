@@ -14,8 +14,158 @@ const {
 } = require('../data/questionBank');
 const geminiService = require('../services/geminiService');
 const { v4: uuidv4 } = require('uuid');
+const { RecoveryOrchestrator } = require('../services/recoveryAgents');
+const Recovery = require('../models/Recovery');
+const multer = require('multer');
+const speechEmotionService = require('../services/speechEmotionService');
+
+const recoveryOrchestrator = new RecoveryOrchestrator();
+
+// Multer setup for optional audio file uploads (SER integration)
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB max
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype.startsWith('audio/')) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only audio files are allowed'), false);
+    }
+  }
+});
 
 const router = express.Router();
+
+// Valid enum values for professionalHelp.urgency
+const VALID_URGENCY_VALUES = ['immediate', 'soon', 'consider', 'not needed', 'not applicable', 'none'];
+
+// Sanitize recommendations from LLM to match schema constraints
+function sanitizeRecommendations(recommendations) {
+  if (!recommendations) return recommendations;
+
+  // Sanitize professionalHelp.urgency
+  if (recommendations.professionalHelp && recommendations.professionalHelp.urgency) {
+    const urgency = recommendations.professionalHelp.urgency.toLowerCase().trim();
+    if (!VALID_URGENCY_VALUES.includes(urgency)) {
+      // Map common LLM variations to valid values
+      if (urgency.includes('immediate') || urgency.includes('urgent')) {
+        recommendations.professionalHelp.urgency = 'immediate';
+      } else if (urgency.includes('soon')) {
+        recommendations.professionalHelp.urgency = 'soon';
+      } else if (urgency.includes('consider')) {
+        recommendations.professionalHelp.urgency = 'consider';
+      } else if (urgency.includes('not needed') || urgency.includes('unnecessary')) {
+        recommendations.professionalHelp.urgency = 'not needed';
+      } else if (urgency.includes('not applicable') || urgency.includes('n/a')) {
+        recommendations.professionalHelp.urgency = 'not applicable';
+      } else {
+        recommendations.professionalHelp.urgency = 'none';
+      }
+    } else {
+      recommendations.professionalHelp.urgency = urgency;
+    }
+  }
+
+  // Sanitize lifestyleChanges category and priority/impact values
+  const VALID_CATEGORIES = ['sleep', 'exercise', 'diet', 'social', 'mindfulness', 'professional'];
+  const VALID_PRIORITY = ['high', 'medium', 'low'];
+  if (recommendations.lifestyleChanges && Array.isArray(recommendations.lifestyleChanges)) {
+    recommendations.lifestyleChanges = recommendations.lifestyleChanges.filter(change => {
+      if (change.category) change.category = change.category.toLowerCase().trim();
+      if (!VALID_CATEGORIES.includes(change.category)) return false;
+      if (change.priority) change.priority = change.priority.toLowerCase().trim();
+      if (!VALID_PRIORITY.includes(change.priority)) change.priority = 'medium';
+      if (change.estimatedImpact) change.estimatedImpact = change.estimatedImpact.toLowerCase().trim();
+      if (!VALID_PRIORITY.includes(change.estimatedImpact)) change.estimatedImpact = 'medium';
+      return true;
+    });
+  }
+
+  return recommendations;
+}
+
+// Auto-activate recovery agents after assessment completion
+async function autoActivateRecovery(userId, assessment) {
+  try {
+    // Check for existing active recovery - abandon it if exists
+    const existingRecovery = await Recovery.findOne({
+      userId,
+      status: 'active'
+    });
+
+    if (existingRecovery) {
+      existingRecovery.status = 'abandoned';
+      await existingRecovery.save();
+    }
+
+    // Activate agents through orchestrator
+    const activation = await recoveryOrchestrator.activateAgents({
+      ...assessment.toObject(),
+      userId
+    });
+
+    if (!activation.success || !activation.activationState.activatedClusters.length) {
+      return null;
+    }
+
+    // Cluster-based criteria mapping for priority
+    const clusterCriteria = {
+      emotional: [1, 2],
+      cognitive: [3, 4, 5, 6],
+      physical: [7, 8, 9, 10],
+      activity: [11]
+    };
+
+    function getClusterPriority(clusterName, criteriaScores) {
+      let scoresMap = {};
+      if (Array.isArray(criteriaScores)) {
+        criteriaScores.forEach(item => {
+          if (item.criteria !== undefined && item.score !== undefined) {
+            scoresMap[item.criteria] = item.score;
+          }
+        });
+      } else {
+        scoresMap = criteriaScores || {};
+      }
+      const criteria = clusterCriteria[clusterName] || [];
+      const scores = criteria.map(c => scoresMap[c] || 0);
+      const maxScore = scores.length > 0 ? Math.max(...scores) : 0;
+      if (maxScore >= 3) return 'high';
+      if (maxScore >= 2) return 'medium';
+      return 'low';
+    }
+
+    // Create recovery record
+    const recovery = new Recovery({
+      userId,
+      assessmentId: assessment._id,
+      initialSeverity: {
+        level: assessment.snamScores?.severityLevel,
+        totalScore: assessment.snamScores?.totalScore,
+        criteriaScores: assessment.snamScores?.criteriaScores
+      },
+      activeAgents: activation.activationState.activatedClusters.map(clusterName => ({
+        agentName: clusterName,
+        isActive: true,
+        activatedAt: new Date(),
+        priority: getClusterPriority(clusterName, assessment.snamScores?.criteriaScores)
+      }))
+    });
+
+    await recovery.save();
+
+    return {
+      recoveryId: recovery._id,
+      activeAgents: activation.activationState.activatedClusters,
+      initialTasks: activation.initialTasks,
+      criticalAlert: activation.criticalAlert,
+      message: activation.message
+    };
+  } catch (error) {
+    console.error('Auto-activate recovery error:', error);
+    return null;
+  }
+}
 
 // Helper function to get previous assessment context for chaining
 async function getPreviousAssessmentContext(userId, limit = 3) {
@@ -275,9 +425,17 @@ router.post('/start', authenticateToken, async (req, res) => {
 // @route   POST /api/assessment/:sessionId/respond
 // @desc    Submit a response to a question
 // @access  Private
-router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse, async (req, res) => {
+router.post('/:sessionId/respond', authenticateToken, upload.single('audio'), validateAssessmentResponse, async (req, res) => {
   try {
     const { sessionId } = req.params;
+    const audioFile = req.file; // Will be undefined for JSON requests
+
+    // Parse FormData string fields that need type conversion
+    if (req.body.isClarificationResponse === 'true') req.body.isClarificationResponse = true;
+    if (typeof req.body.originalMapping === 'string') {
+      try { req.body.originalMapping = JSON.parse(req.body.originalMapping); } catch (e) { req.body.originalMapping = null; }
+    }
+
     const { questionId, userResponse, language = 'en' } = req.body;
 
     // Find the assessment
@@ -368,8 +526,35 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
       }
     }
 
-    // Add response to assessment with SNAM mapping
-    await assessment.addResponse(questionId, question.text, question.category, userResponse, snamMapping);
+    // Voice emotion analysis (SER integration) - only when audio is provided and SER is enabled
+    let voiceAnalysis = null;
+    if (audioFile && process.env.ENABLE_SER === 'true') {
+      try {
+        const emotionResults = await speechEmotionService.analyzeAudio(audioFile.buffer);
+        if (emotionResults.success && snamMapping) {
+          const originalScore = snamMapping.score;
+          snamMapping.score = speechEmotionService.adjustScoreWithEmotion(snamMapping.score, emotionResults);
+          if (snamMapping.score !== originalScore) {
+            snamMapping.voiceAdjusted = true;
+            snamMapping.originalTextScore = originalScore;
+          }
+          voiceAnalysis = {
+            dominantEmotion: emotionResults.dominantEmotion,
+            emotions: emotionResults.emotions,
+            depressionScore: emotionResults.depressionRelevance?.score,
+            depressionLevel: emotionResults.depressionRelevance?.level,
+            prosodyIndicators: emotionResults.prosodyIndicators,
+            confidence: emotionResults.confidence,
+            factors: emotionResults.depressionRelevance?.factors
+          };
+        }
+      } catch (serError) {
+        console.error('SER analysis failed (non-blocking):', serError.message);
+      }
+    }
+
+    // Add response to assessment with SNAM mapping and optional voice analysis
+    await assessment.addResponse(questionId, question.text, question.category, userResponse, snamMapping, voiceAnalysis);
 
     // If clarification is needed, return the clarification question instead of proceeding
     if (clarificationNeeded && clarificationQuestion) {
@@ -398,13 +583,23 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
     // Use LLM to detect crisis indicators with full context understanding
     const llmCrisisResult = await geminiService.detectCrisisIndicatorsWithLLM(assessment.responses);
 
-    // Only trigger crisis if LLM confirms it's a real crisis (not a denial)
-    const isRealCrisis = llmCrisisResult.isCrisis && llmCrisisResult.confidence >= 0.7;
+    // Only trigger crisis if LLM confirms AND the user actually affirmed self-harm/suicidal thoughts
+    // The scary-thoughts criterion (C6) must have a score >= 1 for a real crisis
+    const scaryThoughtsScore = assessment.responses.reduce((max, r) => {
+      if (r.snamMapping?.category === 'scary-thoughts') {
+        return Math.max(max, r.snamMapping.score || 0);
+      }
+      return max;
+    }, -1); // -1 means not yet assessed
+
+    // Crisis requires: LLM says crisis + scary-thoughts score confirms it (>= 1)
+    // If scary-thoughts hasn't been assessed yet (score === -1), don't trigger crisis
+    const isRealCrisis = llmCrisisResult.isCrisis && llmCrisisResult.confidence >= 0.7 && scaryThoughtsScore >= 1;
 
     if (isRealCrisis) {
       console.log('Crisis detected by LLM:', {
         confidence: llmCrisisResult.confidence,
-        reasoning: llmCrisisResult.reasoning,
+        reasoning: llmCrisisResult.reason,
         severity: llmCrisisResult.severity
       });
 
@@ -428,8 +623,11 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
         assessment.responses,
         language
       );
-      assessment.recommendations = recommendations;
+      assessment.recommendations = sanitizeRecommendations(recommendations);
       await assessment.save();
+
+      // Auto-activate recovery agents
+      const recoveryResult = await autoActivateRecovery(req.user._id, assessment);
 
       return res.status(200).json({
         status: 'success',
@@ -450,7 +648,9 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
               'Crisis Text Line: Text HOME to 741741',
               'Emergency Services: 911'
             ]
-          }
+          },
+          recoveryActivated: !!recoveryResult,
+          recovery: recoveryResult
         }
       });
     }
@@ -479,7 +679,7 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
         language
       );
 
-      assessment.recommendations = recommendations;
+      assessment.recommendations = sanitizeRecommendations(recommendations);
       await assessment.save();
 
       // Update user statistics
@@ -487,6 +687,9 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
         $inc: { totalAssessments: 1 },
         lastAssessmentDate: new Date()
       });
+
+      // Auto-activate recovery agents
+      const recoveryResult = await autoActivateRecovery(req.user._id, assessment);
 
       return res.json({
         status: 'success',
@@ -501,7 +704,9 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
             meetsCoreCriteria: assessment.snamScores.meetsCoreCriteria,
             llmAnalysis: assessment.llmAnalysis,
             recommendations: assessment.recommendations
-          }
+          },
+          recoveryActivated: !!recoveryResult,
+          recovery: recoveryResult
         }
       });
     }
@@ -524,8 +729,45 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
     let questionText = null;
 
     // Check if LLM determined assessment should be complete
+    // But override if there are still uncovered criteria
     if (nextQuestionSelection.nextQuestionId === 'ASSESSMENT_COMPLETE') {
-      // Complete the assessment
+      // Verify all 11 criteria are actually covered before completing
+      const coveredCriteria = new Set();
+      assessment.responses.forEach(r => {
+        if (r.snamMapping?.criteria) {
+          coveredCriteria.add(r.snamMapping.criteria);
+        }
+      });
+
+      const allCriteria = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+      const uncoveredCriteria = allCriteria.filter(c => !coveredCriteria.has(c));
+
+      // If there are still uncovered criteria, override the LLM and continue
+      if (uncoveredCriteria.length > 0) {
+        const fallbackSelection = geminiService.intelligentFallbackSelection(allQuestions, askedQuestions, userResponses);
+        if (fallbackSelection.nextQuestionId !== 'ASSESSMENT_COMPLETE') {
+          const fallbackQuestion = getQuestionById(fallbackSelection.nextQuestionId);
+          const fallbackText = fallbackSelection.rephrasedQuestion || fallbackQuestion?.text;
+
+          return res.json({
+            status: 'success',
+            message: 'Response recorded successfully',
+            data: {
+              assessment: assessment,
+              nextQuestion: fallbackQuestion ? {
+                ...fallbackQuestion,
+                displayText: fallbackText,
+                isRephrased: fallbackSelection.isRephrased || false
+              } : null,
+              progress: assessment.progress,
+              selectionReasoning: `Override: ${uncoveredCriteria.length} criteria still uncovered (C${uncoveredCriteria.join(', C')}). ${fallbackSelection.reasoning}`,
+              snamMapping: snamMapping
+            }
+          });
+        }
+      }
+
+      // Complete the assessment (LLM-decided completion with all criteria covered)
       await assessment.completeAssessment();
 
       // Generate comprehensive LLM analysis with history context
@@ -547,7 +789,7 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
         language
       );
 
-      assessment.recommendations = recommendations;
+      assessment.recommendations = sanitizeRecommendations(recommendations);
       await assessment.save();
 
       // Update user statistics
@@ -555,6 +797,9 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
         $inc: { totalAssessments: 1 },
         lastAssessmentDate: new Date()
       });
+
+      // Auto-activate recovery agents
+      const recoveryResult = await autoActivateRecovery(req.user._id, assessment);
 
       return res.json({
         status: 'success',
@@ -569,7 +814,9 @@ router.post('/:sessionId/respond', authenticateToken, validateAssessmentResponse
             meetsCoreCriteria: assessment.snamScores.meetsCoreCriteria,
             llmAnalysis: assessment.llmAnalysis,
             recommendations: assessment.recommendations
-          }
+          },
+          recoveryActivated: !!recoveryResult,
+          recovery: recoveryResult
         }
       });
     }

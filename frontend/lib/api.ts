@@ -82,8 +82,17 @@ export const assessmentAPI = {
   startAssessment: (language: string = 'en', forceNew: boolean = true) =>
     api.post('/assessment/start', { language, forceNew }),
 
-  submitResponse: (sessionId: string, questionId: string, userResponse: string, language: string = 'en') =>
-    api.post(`/assessment/${sessionId}/respond`, { questionId, userResponse, language }),
+  submitResponse: (sessionId: string, questionId: string, userResponse: string, language: string = 'en', audioBlob?: Blob) => {
+    if (audioBlob) {
+      const formData = new FormData()
+      formData.append('questionId', questionId)
+      formData.append('userResponse', userResponse)
+      formData.append('language', language)
+      formData.append('audio', audioBlob, 'recording.webm')
+      return api.post(`/assessment/${sessionId}/respond`, formData)
+    }
+    return api.post(`/assessment/${sessionId}/respond`, { questionId, userResponse, language })
+  },
   
   getAssessment: (sessionId: string) => api.get(`/assessment/${sessionId}`),
   
@@ -125,6 +134,11 @@ export const recoveryAPI = {
 
   // Progress
   getProgress: () => api.get('/recovery/progress'),
+
+  // Analytics
+  getAnalyticsOverview: () => api.get('/recovery/analytics/overview'),
+  getAgentAnalytics: (agentName: string) => api.get(`/recovery/analytics/agent/${agentName}`),
+  getTrends: (period: string = '14d') => api.get(`/recovery/analytics/trends?period=${period}`),
 
   getHistory: (agent?: string, limit = 20, offset = 0) =>
     api.get(`/recovery/history?${agent ? `agent=${agent}&` : ''}limit=${limit}&offset=${offset}`),

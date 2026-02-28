@@ -94,7 +94,26 @@ const assessmentSchema = new mongoose.Schema({
       isLowConfidence: Boolean,
       wasRefined: Boolean,
       originalScore: Number,
-      clarificationResponse: String
+      clarificationResponse: String,
+      voiceAdjusted: Boolean,
+      originalTextScore: Number
+    },
+    voiceAnalysis: {
+      dominantEmotion: String,
+      emotions: mongoose.Schema.Types.Mixed,
+      depressionScore: Number,
+      depressionLevel: {
+        type: String,
+        enum: ['low', 'moderate', 'elevated', 'high']
+      },
+      prosodyIndicators: {
+        flatAffect: Boolean,
+        slowSpeech: Boolean,
+        lowEnergy: Boolean,
+        monotone: Boolean
+      },
+      confidence: Number,
+      factors: [String]
     }
   }],
   snamScores: {
@@ -199,7 +218,7 @@ const assessmentSchema = new mongoose.Schema({
       },
       urgency: {
         type: String,
-        enum: ['immediate', 'soon', 'consider', 'not needed', 'none']
+        enum: ['immediate', 'soon', 'consider', 'not needed', 'not applicable', 'none']
       },
       reasoning: String,
       resources: [String]
@@ -247,14 +266,18 @@ assessmentSchema.virtual('progress').get(function() {
 });
 
 // Method to add a response
-assessmentSchema.methods.addResponse = function(questionId, questionText, questionCategory, userResponse, snamMapping = null) {
-  this.responses.push({
+assessmentSchema.methods.addResponse = function(questionId, questionText, questionCategory, userResponse, snamMapping = null, voiceAnalysis = null) {
+  const responseData = {
     questionId,
     questionText,
     questionCategory,
     userResponse,
     snamMapping
-  });
+  };
+  if (voiceAnalysis) {
+    responseData.voiceAnalysis = voiceAnalysis;
+  }
+  this.responses.push(responseData);
   this.currentQuestionIndex++;
   return this.save();
 };

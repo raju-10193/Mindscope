@@ -38,6 +38,32 @@ const upload = multer({
 });
 
 // ============================================
+// HELPER: Persist tool interactions
+// ============================================
+
+/**
+ * Persist a tool interaction to the Recovery document.
+ * Fails silently (logs error) so the user always gets their therapeutic content.
+ */
+async function persistToolInteraction(userId, { agentName, toolType, response, customData, sentiment, score }) {
+  try {
+    const recovery = await Recovery.findOne({ userId, status: 'active' });
+    if (recovery) {
+      await recovery.addCheckIn({
+        agentName,
+        toolType,
+        response: response || '',
+        customData,
+        sentiment: sentiment || null,
+        score: score || null
+      });
+    }
+  } catch (err) {
+    console.error(`Failed to persist ${toolType} interaction:`, err.message);
+  }
+}
+
+// ============================================
 // RECOVERY PLAN MANAGEMENT
 // ============================================
 
@@ -139,6 +165,8 @@ router.post('/activate', authenticateToken, async (req, res) => {
     });
 
     // Create recovery record
+    const activatedClusters = activation.activationState.activatedClusters;
+
     recovery = new Recovery({
       userId: req.user._id,
       assessmentId: assessment._id,
@@ -147,11 +175,11 @@ router.post('/activate', authenticateToken, async (req, res) => {
         totalScore: assessment.snamScores?.totalScore,
         criteriaScores: assessment.snamScores?.criteriaScores
       },
-      activeAgents: activation.activatedAgents.map(agentName => ({
-        agentName,
+      activeAgents: activatedClusters.map(clusterName => ({
+        agentName: clusterName,
         isActive: true,
         activatedAt: new Date(),
-        priority: getPriorityForAgent(agentName, assessment.snamScores?.criteriaScores)
+        priority: getPriorityForCluster(clusterName, assessment.snamScores?.criteriaScores)
       }))
     });
 
@@ -161,8 +189,9 @@ router.post('/activate', authenticateToken, async (req, res) => {
       status: 'success',
       message: activation.message,
       recoveryId: recovery._id,
-      activeAgents: activation.activatedAgents,
-      initialTasks: activation.initialTasks
+      activeAgents: activatedClusters,
+      initialTasks: activation.initialTasks,
+      criticalAlert: activation.criticalAlert
     });
   } catch (error) {
     console.error('Recovery activation error:', error);
@@ -628,12 +657,13 @@ router.post('/agents/sleep/diary', authenticateToken, async (req, res) => {
       nightWakings
     });
 
-    // Store in check-ins with sleep data
+    // Store in check-ins with sleep data and analysis
     await recovery.addCheckIn({
-      agentName: 'sleep',
+      agentName: 'physical',
+      toolType: 'sleep_diary',
       response: `Sleep: ${bedTime} - ${wakeTime}, Quality: ${sleepQuality}/5`,
       score: sleepQuality,
-      customData: { bedTime, wakeTime, nightWakings, notes }
+      customData: { bedTime, wakeTime, nightWakings, notes, analysis }
     });
 
     res.json({
@@ -665,6 +695,14 @@ router.get('/agents/sleep/relaxation/:type', authenticateToken, async (req, res)
       });
     }
 
+    // Persist the relaxation exercise interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'physical',
+      toolType: 'relaxation',
+      response: `Relaxation exercise: ${type}`,
+      customData: { type, exercise }
+    });
+
     res.json({
       status: 'success',
       exercise
@@ -690,6 +728,14 @@ router.get('/agents/activity/suggestion', authenticateToken, async (req, res) =>
 
     const suggestion = agent.getActivitySuggestion(energy || 'low');
 
+    // Persist the activity suggestion interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'activity',
+      toolType: 'activity_suggestion',
+      response: `Activity suggestion: ${energy || 'low'} energy`,
+      customData: { energyLevel: energy || 'low', suggestion }
+    });
+
     res.json({
       status: 'success',
       energyLevel: energy || 'low',
@@ -712,6 +758,14 @@ router.get('/agents/activity/challenge', authenticateToken, async (req, res) => 
       challenge: 'Take 10 slow breaths',
       duration: '1 min'
     };
+
+    // Persist the micro-challenge interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'activity',
+      toolType: 'activity_challenge',
+      response: `Micro-challenge: ${challenge.challenge || 'challenge'}`,
+      customData: { challenge }
+    });
 
     res.json({
       status: 'success',
@@ -737,9 +791,19 @@ router.post('/agents/activity/plan', authenticateToken, async (req, res) => {
       currentEnergy || 'low'
     );
 
+    const planResult = plan || { message: 'Weekly planning coming soon' };
+
+    // Persist the activity plan interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'activity',
+      toolType: 'activity_plan',
+      response: 'Weekly activity plan generated',
+      customData: { preferences, currentEnergy: currentEnergy || 'low', plan: planResult }
+    });
+
     res.json({
       status: 'success',
-      plan: plan || { message: 'Weekly planning coming soon' }
+      plan: planResult
     });
   } catch (error) {
     console.error('Generate plan error:', error);
@@ -772,7 +836,8 @@ router.post('/agents/mood/log', authenticateToken, async (req, res) => {
 
     // Save mood log
     await recovery.addCheckIn({
-      agentName: 'mood',
+      agentName: 'emotional',
+      toolType: 'mood_log',
       response: `Mood: ${mood}, Intensity: ${intensity}/10`,
       score: intensity ? Math.ceil(intensity / 2) : null,
       customData: { mood, intensity, context, thoughts }
@@ -822,14 +887,24 @@ router.post('/agents/mood/reframe', authenticateToken, async (req, res) => {
     const agent = orchestrator.agents.mood;
     const reframe = await agent.reframeThought?.(thought);
 
+    const reframeResult = reframe || {
+      distortion: 'unknown',
+      challengeQuestions: ['What evidence supports this thought?'],
+      balancedThought: 'Consider alternative perspectives.'
+    };
+
+    // Persist the reframe interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'emotional',
+      toolType: 'mood_reframe',
+      response: thought,
+      customData: { originalThought: thought, reframe: reframeResult }
+    });
+
     res.json({
       status: 'success',
       originalThought: thought,
-      reframe: reframe || {
-        distortion: 'unknown',
-        challengeQuestions: ['What evidence supports this thought?'],
-        balancedThought: 'Consider alternative perspectives.'
-      }
+      reframe: reframeResult
     });
   } catch (error) {
     console.error('Reframe error:', error);
@@ -848,6 +923,14 @@ router.get('/agents/mood/affirmation', authenticateToken, async (req, res) => {
 
     const affirmation = agent.getAffirmation?.(type) ||
       'You are doing your best, and that is enough.';
+
+    // Persist the affirmation interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'emotional',
+      toolType: 'affirmation',
+      response: affirmation,
+      customData: { type: type || 'general', affirmation }
+    });
 
     res.json({
       status: 'success',
@@ -882,11 +965,21 @@ router.post('/agents/worry/process', authenticateToken, async (req, res) => {
     const agent = orchestrator.agents.worry;
     const result = await agent.processWorryDecisionTree?.(worry);
 
+    const worryResult = result || {
+      guidance: [{ step: 'general', message: 'Take a breath. This will pass.' }]
+    };
+
+    // Persist the worry processing interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'cognitive',
+      toolType: 'worry_process',
+      response: worry,
+      customData: { worry, result: worryResult }
+    });
+
     res.json({
       status: 'success',
-      result: result || {
-        guidance: [{ step: 'general', message: 'Take a breath. This will pass.' }]
-      }
+      result: worryResult
     });
   } catch (error) {
     console.error('Process worry error:', error);
@@ -912,13 +1005,23 @@ router.post('/agents/worry/reframe', authenticateToken, async (req, res) => {
     const agent = orchestrator.agents.worry;
     const reframe = await agent.reframeWorry?.(worry, { previousWorries });
 
+    const reframeResult = reframe || {
+      validation: 'Your feeling is valid.',
+      reframe: 'Consider that worry rarely changes outcomes.',
+      reminder: 'You are safe in this moment.'
+    };
+
+    // Persist the worry reframe interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'cognitive',
+      toolType: 'worry_reframe',
+      response: worry,
+      customData: { worry, reframe: reframeResult }
+    });
+
     res.json({
       status: 'success',
-      reframe: reframe || {
-        validation: 'Your feeling is valid.',
-        reframe: 'Consider that worry rarely changes outcomes.',
-        reminder: 'You are safe in this moment.'
-      }
+      reframe: reframeResult
     });
   } catch (error) {
     console.error('Worry reframe error:', error);
@@ -937,13 +1040,23 @@ router.get('/agents/worry/grounding', authenticateToken, async (req, res) => {
 
     const grounding = agent.getImmediateGrounding?.(intensity || 'moderate');
 
+    const groundingResult = grounding || {
+      message: 'Feel your feet on the ground. Take a slow breath.',
+      exercise: { name: '5-4-3-2-1', duration: '3 minutes' }
+    };
+
+    // Persist the grounding exercise interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'cognitive',
+      toolType: 'grounding',
+      response: `Grounding exercise: ${intensity || 'moderate'} intensity`,
+      customData: { intensity: intensity || 'moderate', grounding: groundingResult }
+    });
+
     res.json({
       status: 'success',
       intensity: intensity || 'moderate',
-      grounding: grounding || {
-        message: 'Feel your feet on the ground. Take a slow breath.',
-        exercise: { name: '5-4-3-2-1', duration: '3 minutes' }
-      }
+      grounding: groundingResult
     });
   } catch (error) {
     console.error('Grounding error:', error);
@@ -962,14 +1075,24 @@ router.get('/agents/worry/panic-support', authenticateToken, async (req, res) =>
 
     const support = agent.getPanicSupport?.(phase || 'during');
 
+    const supportResult = support || {
+      title: 'You will get through this',
+      immediateMessage: 'This is a panic attack. It will pass.',
+      steps: ['Breathe slowly', 'Feel your feet', 'This will end']
+    };
+
+    // Persist the panic support interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'cognitive',
+      toolType: 'panic_support',
+      response: `Panic support: ${phase || 'during'} phase`,
+      customData: { phase: phase || 'during', support: supportResult }
+    });
+
     res.json({
       status: 'success',
       phase: phase || 'during',
-      support: support || {
-        title: 'You will get through this',
-        immediateMessage: 'This is a panic attack. It will pass.',
-        steps: ['Breathe slowly', 'Feel your feet', 'This will end']
-      }
+      support: supportResult
     });
   } catch (error) {
     console.error('Panic support error:', error);
@@ -987,6 +1110,14 @@ router.get('/agents/worry/worry-time', authenticateToken, async (req, res) => {
     const agent = orchestrator.agents.worry;
 
     const guidance = agent.getWorryTimeGuidance?.(phase || 'setup');
+
+    // Persist the worry time interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'cognitive',
+      toolType: 'worry_time',
+      response: `Worry time guidance: ${phase || 'setup'} phase`,
+      customData: { phase: phase || 'setup', guidance }
+    });
 
     res.json({
       status: 'success',
@@ -1017,9 +1148,19 @@ router.post('/agents/worry/anxiety-ladder', authenticateToken, async (req, res) 
     const agent = orchestrator.agents.worry;
     const ladder = await agent.generateAnxietyLadder?.(fearTopic);
 
+    const ladderResult = ladder || { message: 'Work with a therapist for exposure therapy.' };
+
+    // Persist the anxiety ladder interaction
+    await persistToolInteraction(req.user._id, {
+      agentName: 'cognitive',
+      toolType: 'anxiety_ladder',
+      response: `Anxiety ladder: ${fearTopic}`,
+      customData: { fearTopic, ladder: ladderResult }
+    });
+
     res.json({
       status: 'success',
-      ladder: ladder || { message: 'Work with a therapist for exposure therapy.' }
+      ladder: ladderResult
     });
   } catch (error) {
     console.error('Anxiety ladder error:', error);
@@ -1162,6 +1303,361 @@ router.get('/daily-summary', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('Daily summary error:', error);
     res.status(500).json({ status: 'error', message: 'Failed to get summary' });
+  }
+});
+
+// ============================================
+// ANALYTICS
+// ============================================
+
+/**
+ * GET /api/recovery/analytics/overview
+ * Get aggregated analytics from all tool interactions
+ */
+router.get('/analytics/overview', authenticateToken, async (req, res) => {
+  try {
+    const recovery = await Recovery.findOne({
+      userId: req.user._id,
+      status: 'active'
+    });
+
+    if (!recovery) {
+      return res.json({
+        status: 'success',
+        analytics: {
+          totalInteractions: 0,
+          toolBreakdown: {},
+          agentBreakdown: {},
+          dailyActivity: [],
+          moodTrend: [],
+          engagement: { currentStreak: 0, longestStreak: 0, daysActive: 0, averageInteractionsPerDay: 0 },
+          topTools: []
+        }
+      });
+    }
+
+    const checkIns = recovery.checkIns || [];
+
+    // Tool breakdown
+    const toolBreakdown = {};
+    const agentBreakdown = {};
+    checkIns.forEach(ci => {
+      const tt = ci.toolType || 'check_in';
+      toolBreakdown[tt] = (toolBreakdown[tt] || 0) + 1;
+      const an = ci.agentName || 'unknown';
+      agentBreakdown[an] = (agentBreakdown[an] || 0) + 1;
+    });
+
+    // Daily activity (last 30 days)
+    const now = new Date();
+    const thirtyDaysAgo = new Date(now);
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+    const dailyMap = {};
+    checkIns.forEach(ci => {
+      const ts = ci.timestamp ? new Date(ci.timestamp) : null;
+      if (ts && ts >= thirtyDaysAgo) {
+        const dateKey = ts.toISOString().split('T')[0];
+        if (!dailyMap[dateKey]) {
+          dailyMap[dateKey] = { count: 0, agents: {} };
+        }
+        dailyMap[dateKey].count++;
+        const an = ci.agentName || 'unknown';
+        dailyMap[dateKey].agents[an] = (dailyMap[dateKey].agents[an] || 0) + 1;
+      }
+    });
+
+    const dailyActivity = Object.entries(dailyMap)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, data]) => ({ date, count: data.count, ...data.agents }));
+
+    // Mood trend (daily average scores for emotional/mood agents)
+    const moodCheckIns = checkIns.filter(ci =>
+      (ci.agentName === 'emotional' || ci.agentName === 'mood') && ci.score
+    );
+    const moodDailyMap = {};
+    moodCheckIns.forEach(ci => {
+      const ts = ci.timestamp ? new Date(ci.timestamp) : null;
+      if (ts) {
+        const dateKey = ts.toISOString().split('T')[0];
+        if (!moodDailyMap[dateKey]) {
+          moodDailyMap[dateKey] = { total: 0, count: 0 };
+        }
+        moodDailyMap[dateKey].total += ci.score;
+        moodDailyMap[dateKey].count++;
+      }
+    });
+    const moodTrend = Object.entries(moodDailyMap)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, data]) => ({ date, avgScore: Math.round((data.total / data.count) * 10) / 10 }));
+
+    // Engagement stats
+    const uniqueDays = new Set();
+    checkIns.forEach(ci => {
+      if (ci.timestamp) {
+        uniqueDays.add(new Date(ci.timestamp).toISOString().split('T')[0]);
+      }
+    });
+    const daysActive = uniqueDays.size;
+
+    // Calculate streaks
+    const sortedDays = Array.from(uniqueDays).sort();
+    let currentStreak = 0;
+    let longestStreak = 0;
+    let tempStreak = 1;
+
+    const todayStr = now.toISOString().split('T')[0];
+    const yesterdayStr = new Date(now.getTime() - 86400000).toISOString().split('T')[0];
+
+    for (let i = 1; i < sortedDays.length; i++) {
+      const prev = new Date(sortedDays[i - 1]);
+      const curr = new Date(sortedDays[i]);
+      const diffDays = Math.round((curr - prev) / 86400000);
+      if (diffDays === 1) {
+        tempStreak++;
+      } else {
+        longestStreak = Math.max(longestStreak, tempStreak);
+        tempStreak = 1;
+      }
+    }
+    longestStreak = Math.max(longestStreak, tempStreak);
+
+    // Current streak: count backwards from today/yesterday
+    if (sortedDays.length > 0) {
+      const lastDay = sortedDays[sortedDays.length - 1];
+      if (lastDay === todayStr || lastDay === yesterdayStr) {
+        currentStreak = 1;
+        for (let i = sortedDays.length - 2; i >= 0; i--) {
+          const prev = new Date(sortedDays[i]);
+          const curr = new Date(sortedDays[i + 1]);
+          if (Math.round((curr - prev) / 86400000) === 1) {
+            currentStreak++;
+          } else {
+            break;
+          }
+        }
+      }
+    }
+
+    // Top tools (excluding regular check_in)
+    const topTools = Object.entries(toolBreakdown)
+      .filter(([tt]) => tt !== 'check_in')
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, 5)
+      .map(([toolType, count]) => ({ toolType, count }));
+
+    res.json({
+      status: 'success',
+      analytics: {
+        totalInteractions: checkIns.length,
+        toolBreakdown,
+        agentBreakdown,
+        dailyActivity,
+        moodTrend,
+        engagement: {
+          currentStreak,
+          longestStreak,
+          daysActive,
+          averageInteractionsPerDay: daysActive > 0
+            ? Math.round((checkIns.length / daysActive) * 10) / 10
+            : 0
+        },
+        topTools
+      }
+    });
+  } catch (error) {
+    console.error('Analytics overview error:', error);
+    res.status(500).json({ status: 'error', message: 'Failed to get analytics' });
+  }
+});
+
+/**
+ * GET /api/recovery/analytics/agent/:agentName
+ * Get agent-specific analytics
+ */
+router.get('/analytics/agent/:agentName', authenticateToken, async (req, res) => {
+  try {
+    const { agentName } = req.params;
+
+    const recovery = await Recovery.findOne({
+      userId: req.user._id,
+      status: 'active'
+    });
+
+    if (!recovery) {
+      return res.json({
+        status: 'success',
+        agentName,
+        analytics: {
+          toolUsage: {},
+          scoreTimeline: [],
+          sentimentDistribution: { positive: 0, neutral: 0, negative: 0 },
+          recentInteractions: []
+        }
+      });
+    }
+
+    const agentCheckIns = (recovery.checkIns || []).filter(ci => ci.agentName === agentName);
+
+    // Tool usage for this agent
+    const toolUsage = {};
+    agentCheckIns.forEach(ci => {
+      const tt = ci.toolType || 'check_in';
+      toolUsage[tt] = (toolUsage[tt] || 0) + 1;
+    });
+
+    // Score timeline
+    const scoreTimeline = agentCheckIns
+      .filter(ci => ci.score != null)
+      .map(ci => ({
+        date: ci.timestamp ? new Date(ci.timestamp).toISOString().split('T')[0] : null,
+        score: ci.score,
+        toolType: ci.toolType || 'check_in'
+      }))
+      .filter(item => item.date);
+
+    // Sentiment distribution
+    const sentimentDistribution = { positive: 0, neutral: 0, negative: 0 };
+    agentCheckIns.forEach(ci => {
+      if (ci.sentiment && sentimentDistribution[ci.sentiment] !== undefined) {
+        sentimentDistribution[ci.sentiment]++;
+      }
+    });
+
+    // Recent interactions (last 20)
+    const recentInteractions = agentCheckIns
+      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+      .slice(0, 20)
+      .map(ci => ({
+        timestamp: ci.timestamp,
+        toolType: ci.toolType || 'check_in',
+        response: ci.response ? ci.response.substring(0, 100) : '',
+        score: ci.score,
+        sentiment: ci.sentiment,
+        hasCustomData: !!ci.customData
+      }));
+
+    res.json({
+      status: 'success',
+      agentName,
+      analytics: {
+        totalInteractions: agentCheckIns.length,
+        toolUsage,
+        scoreTimeline,
+        sentimentDistribution,
+        recentInteractions
+      }
+    });
+  } catch (error) {
+    console.error('Agent analytics error:', error);
+    res.status(500).json({ status: 'error', message: 'Failed to get agent analytics' });
+  }
+});
+
+/**
+ * GET /api/recovery/analytics/trends
+ * Get time-series trend data for charting
+ * Query: period=7d|14d|30d
+ */
+router.get('/analytics/trends', authenticateToken, async (req, res) => {
+  try {
+    const { period = '14d' } = req.query;
+    const days = parseInt(period) || 14;
+
+    const recovery = await Recovery.findOne({
+      userId: req.user._id,
+      status: 'active'
+    });
+
+    if (!recovery) {
+      return res.json({
+        status: 'success',
+        period,
+        trends: {
+          moodScores: [],
+          interactionCounts: [],
+          sentimentOverTime: []
+        }
+      });
+    }
+
+    const now = new Date();
+    const startDate = new Date(now);
+    startDate.setDate(startDate.getDate() - days);
+
+    const checkIns = (recovery.checkIns || []).filter(ci => {
+      const ts = ci.timestamp ? new Date(ci.timestamp) : null;
+      return ts && ts >= startDate;
+    });
+
+    // Build daily buckets for the period
+    const dailyBuckets = {};
+    for (let i = 0; i < days; i++) {
+      const d = new Date(startDate);
+      d.setDate(d.getDate() + i);
+      const key = d.toISOString().split('T')[0];
+      dailyBuckets[key] = {
+        interactions: 0,
+        moodTotal: 0,
+        moodCount: 0,
+        positive: 0,
+        neutral: 0,
+        negative: 0
+      };
+    }
+
+    // Fill buckets
+    checkIns.forEach(ci => {
+      const dateKey = new Date(ci.timestamp).toISOString().split('T')[0];
+      if (dailyBuckets[dateKey]) {
+        dailyBuckets[dateKey].interactions++;
+
+        if ((ci.agentName === 'emotional' || ci.agentName === 'mood') && ci.score) {
+          dailyBuckets[dateKey].moodTotal += ci.score;
+          dailyBuckets[dateKey].moodCount++;
+        }
+
+        if (ci.sentiment && dailyBuckets[dateKey][ci.sentiment] !== undefined) {
+          dailyBuckets[dateKey][ci.sentiment]++;
+        }
+      }
+    });
+
+    // Convert to arrays for charting
+    const sortedDates = Object.keys(dailyBuckets).sort();
+
+    const moodScores = sortedDates
+      .map(date => ({
+        date,
+        avgScore: dailyBuckets[date].moodCount > 0
+          ? Math.round((dailyBuckets[date].moodTotal / dailyBuckets[date].moodCount) * 10) / 10
+          : null
+      }));
+
+    const interactionCounts = sortedDates.map(date => ({
+      date,
+      count: dailyBuckets[date].interactions
+    }));
+
+    const sentimentOverTime = sortedDates.map(date => ({
+      date,
+      positive: dailyBuckets[date].positive,
+      neutral: dailyBuckets[date].neutral,
+      negative: dailyBuckets[date].negative
+    }));
+
+    res.json({
+      status: 'success',
+      period,
+      trends: {
+        moodScores,
+        interactionCounts,
+        sentimentOverTime
+      }
+    });
+  } catch (error) {
+    console.error('Trends error:', error);
+    res.status(500).json({ status: 'error', message: 'Failed to get trends' });
   }
 });
 
@@ -2657,14 +3153,13 @@ function calculateTrend(ratings) {
   return 'stable';
 }
 
-function getPriorityForAgent(agentName, criteriaScores) {
-  const agentCriteria = {
-    sleep: [7],
-    activity: [2, 4, 9, 11],
-    mood: [1, 3],
-    worry: [5],
-    nutrition: [8],
-    energy: [10]
+function getPriorityForCluster(clusterName, criteriaScores) {
+  // Cluster-based criteria mapping (matches RecoveryOrchestrator)
+  const clusterCriteria = {
+    emotional: [1, 2],      // C1: Mood, C2: Interest/Enjoyment
+    cognitive: [3, 4, 5, 6], // C3: Self-worth, C4: Concentration, C5: Worry, C6: Scary Thoughts
+    physical: [7, 8, 9, 10], // C7: Sleep, C8: Appetite, C9: Psychomotor, C10: Energy
+    activity: [11]           // C11: Functioning
   };
 
   // Convert array format to object if needed
@@ -2679,8 +3174,9 @@ function getPriorityForAgent(agentName, criteriaScores) {
     scoresMap = criteriaScores || {};
   }
 
-  const criteria = agentCriteria[agentName] || [];
-  const maxScore = Math.max(...criteria.map(c => scoresMap[c] || 0));
+  const criteria = clusterCriteria[clusterName] || [];
+  const scores = criteria.map(c => scoresMap[c] || 0);
+  const maxScore = scores.length > 0 ? Math.max(...scores) : 0;
 
   if (maxScore >= 3) return 'high';
   if (maxScore >= 2) return 'medium';
